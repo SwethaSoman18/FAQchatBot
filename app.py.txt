@@ -1,0 +1,110 @@
+import gradio as gr
+import pandas as pd
+import numpy as np
+import faiss
+from sentence_transformers import SentenceTransformer
+
+# Load embedding model
+model = SentenceTransformer("all-MiniLM-L6-v2")
+
+faq_data = None
+faq_index = None
+
+
+def upload_csv(file):
+    global faq_data, faq_index
+
+    try:
+        faq_data = pd.read_csv(file.name)
+
+        if "question" not in faq_data.columns or "answer" not in faq_data.columns:
+            return "❌ CSV must contain 'question' and 'answer' columns."
+
+        embeddings = model.encode(
+            faq_data["question"].tolist(),
+            convert_to_numpy=True
+        )
+
+        dimension = embeddings.shape[1]
+
+        faq_index = faiss.IndexFlatL2(dimension)
+        faq_index.add(embeddings)
+
+        return f"✅ Successfully indexed {len(faq_data)} FAQs."
+
+    except Exception as e:
+        return f"❌ Error: {str(e)}"
+
+
+def ask_question(query):
+    global faq_data, faq_index
+
+    if faq_index is None:
+        return "⚠️ Please upload a CSV file first."
+
+    query_embedding = model.encode(
+        [query],
+        convert_to_numpy=True
+    )
+
+    distances, indices = faq_index.search(
+        query_embedding,
+        k=1
+    )
+
+    idx = indices[0][0]
+
+    return (
+        f"### Matched Question\n"
+        f"{faq_data.iloc[idx]['question']}\n\n"
+        f"### Answer\n"
+        f"{faq_data.iloc[idx]['answer']}"
+    )
+
+
+with gr.Blocks(theme=gr.themes.Soft()) as demo:
+
+    gr.Markdown("# 📚 Vector-Based Product FAQ Assistant")
+
+    gr.Markdown(
+        "Upload a FAQ CSV file and ask questions. "
+        "The system finds the most relevant answer using embeddings and FAISS."
+    )
+
+    csv_file = gr.File(
+        label="Upload FAQ CSV"
+    )
+
+    upload_btn = gr.Button(
+        "Generate Embeddings",
+        variant="primary"
+    )
+
+    status = gr.Textbox(
+        label="Status"
+    )
+
+    upload_btn.click(
+        fn=upload_csv,
+        inputs=csv_file,
+        outputs=status
+    )
+
+    gr.Markdown("## Ask a Question")
+
+    question = gr.Textbox(
+        placeholder="Ask anything about the product..."
+    )
+
+    answer = gr.Markdown()
+
+    ask_btn = gr.Button("Search")
+
+    ask_btn.click(
+        fn=ask_question,
+        inputs=question,
+        outputs=answer
+    )
+
+if __name__ == "__main__":
+    demo.launch()
